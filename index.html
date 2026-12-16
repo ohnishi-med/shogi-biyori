@@ -170,7 +170,19 @@ h2 svg { color:var(--green); width:21px; height:21px }
 .text-btn:disabled { opacity:.55 }
 .lesson p,.dialog-body p { color:#525c59; line-height:1.85; font-size:.95rem; margin-top:8px; line-break:strict }
 .lesson p { min-height:5.45em }
-.moves { gap:17px }
+.moves { gap:14px }
+.variation { gap:6px; flex-wrap:wrap; border-top:1px solid var(--line); padding-top:8px }
+.variation .text-btn,.both { min-height:32px }
+.variation .cancel-reply { color:var(--accent) }
+.both { font-size:.86rem; gap:7px; color:var(--muted); white-space:nowrap }
+.both[aria-checked=true] { color:var(--green) }
+.both .toggle { display:flex; align-items:center; width:36px; height:21px }
+.both .toggle:before { width:15px; height:15px }
+.variation .review { display:inline-flex; gap:5px; align-items:center }
+.both[aria-checked=true] .toggle { background:var(--green) }
+.both[aria-checked=true] .toggle:before { transform:translateX(15px) }
+.moves:has(.cancel-reply) { border-color:#9bb7a8 }
+.moves .review { line-height:1.6 }
 .count { margin-left:4px; color:#5d6964; font-size:.875rem; font-weight:500; letter-spacing:0; background:#f0f1eb; padding:2px 9px; border-radius:6px }
 .transport { display:grid; grid-template-columns:repeat(4,1fr); border-radius:10px; background:#f7f7f2; border:1px solid var(--line); overflow:hidden }
 .transport button { width:100%; height:44px; border-radius:0; position:relative; color:var(--ink) }
@@ -260,7 +272,7 @@ dialog::backdrop { background:#112b254f; backdrop-filter:blur(3px) }
  .balance { margin:0 }
  .balance strong { font-size:1.12rem }
  .lesson p { min-height:0 }
- .moves { order:-1; display:grid; grid-template-columns:1fr 1fr; gap:12px }
+ .moves { order:-2; display:grid; grid-template-columns:1fr 1fr; gap:12px }
  .moves .row,.moves .review { grid-column:1 / -1 }
  .actions { gap:8px }
  .actions button { font-size:.89rem; gap:4px }
@@ -302,14 +314,16 @@ dialog::backdrop { background:#112b254f; backdrop-filter:blur(3px) }
  #me { padding-top:9px }
  #wood { --rim:4.1%; border-radius:4px }
  .files,.ranks { font-size:2.65cqi }
- .moves { gap:10px; grid-template-columns:1.05fr 1fr }
+ .moves { gap:8px; grid-template-columns:1.05fr 1fr }
+ .variation { padding-top:4px }
+ .variation .text-btn,.both { font-size:.8rem; gap:4px }
  .actions button,.transport button { min-height:38px; height:38px; font-size:.82rem; letter-spacing:0 }
  .actions button { min-width:0 }
  .actions button svg { width:15px }
  .transport svg { width:17px }
  .card { border-radius:13px }
  aside { gap:10px; padding-top:7px }
- .guide { order:-2; display:grid; grid-template-columns:auto 1fr; gap:10px 8px; align-items:center }
+ .guide { order:-1; display:grid; grid-template-columns:auto 1fr; gap:10px 8px; align-items:center }
  .guide .banner { order:-1; width:auto; height:33px; min-height:0; aspect-ratio:auto; padding:0 11px; background:var(--wash); color:var(--green); border-radius:8px }
  .banner .type { display:none }
  .bookname { font-size:1.03rem; gap:5px }
@@ -339,6 +353,7 @@ dialog::backdrop { background:#112b254f; backdrop-filter:blur(3px) }
  .actions button svg,.tools .primary svg,.hand>span:first-child { display:none }
  .moves { grid-template-columns:1fr }
  .moves .actions button svg { display:block }
+ .variation .text-btn svg { display:none }
  .advice span { display:none }
  .guide h2 { font-size:.79rem }
 }
@@ -1174,6 +1189,22 @@ function rewindTarget(game) {
   return to
 }
 
+// 終局した棋譜でも、途中の局面からは別の手を試せる。
+function atFinalPosition(game) {
+  return game.index === game.frames.length - 1 && !!game.end
+}
+
+function replyTarget(game) {
+  // 終局図では新たな応手を指せないので、すでに指された相手の手を探す。
+  let to = atFinalPosition(game) ? game.index - 1 : game.index
+  while (to >= 0 && game.frames[to].pos.turn === game.player) to--
+  return to
+}
+
+function canInputMove(game, bothSides = false, editing = false) {
+  return !atFinalPosition(game) && (current(game).pos.turn === game.player || bothSides || editing)
+}
+
 // 局面移動だけでは以後の棋譜を消さず、実際に別の手を指した時に更新する。
 function advance(game, move) {
   const { pos } = current(game)
@@ -1256,7 +1287,7 @@ function balance(score, end) {
   return { n, label }
 }
 
-return {levels,ranks,pieceNames,sideName,square,findMove,repetition,outcome,newGame,current,isLive,rewindTarget,advance,serialize,restore,guide,turningPoints,formatScore,balance};
+return {levels,ranks,pieceNames,sideName,square,findMove,repetition,outcome,newGame,current,isLive,rewindTarget,replyTarget,canInputMove,advance,serialize,restore,guide,turningPoints,formatScore,balance};
 })();
 modules.icons = (()=>{
 const icons = {
@@ -1359,20 +1390,26 @@ const { chooseMove } = modules.engine;
 const { openings } = modules.openings;
 const { icon, mark } = modules.icons;
 const { piece, woodTexture, clickSound } = modules.art;
-const { levels, ranks, pieceNames, sideName, square, findMove, current, isLive, rewindTarget, newGame, advance, restore, serialize, guide, balance, formatScore, turningPoints } = modules.game;
+const { levels, ranks, pieceNames, sideName, square, findMove, current, isLive, rewindTarget, replyTarget, canInputMove, newGame, advance, restore, serialize, guide, balance, formatScore, turningPoints } = modules.game;
 
 const $ = selector => document.querySelector(selector)
 const modal = $('#modal')
 const STORE = 'shogi-biyori-v1'
-const options = { sound: true, guide: true, destinations: true, score: true, coordinates: true }
+const options = { sound: true, guide: true, both: false, destinations: true, score: true, coordinates: true }
 let game = newGame({ book: 'shikenbisha' }), records = []
 let selected = null, hint = null, thinking = false, turnTimer, worker, sound, clock, choices = []
 let recordKey = Date.now(), saving = true
+// 一手だけ変更するときは、指すまで棋譜を残し、取り消すと元の表示位置に戻す。
+let editingFrom = null, searchId = 0
 try {
   const saved = JSON.parse(localStorage.getItem(STORE))
   if (saved) {
     game = restore(saved.game)
     for (const key in options) if (typeof saved.options[key] === 'boolean') options[key] = saved.options[key]
+    if (Number.isInteger(saved.editingFrom) && saved.editingFrom >= game.index &&
+        saved.editingFrom < game.frames.length && replyTarget({...game, index:saved.editingFrom}) === game.index) {
+      editingFrom = saved.editingFrom
+    }
     records = saved.records.filter(r => Array.isArray(r.codes) && Number.isSafeInteger(r.id))
     if (Number.isSafeInteger(saved.id)) recordKey = saved.id
   }
@@ -1386,18 +1423,19 @@ function toast(msg) {
 }
 function persist() {
   try {
-    localStorage.setItem(STORE, JSON.stringify({ options, records, game: serialize(game), id: recordKey }))
+    localStorage.setItem(STORE, JSON.stringify({ options, records, editingFrom, game: serialize(game), id: recordKey }))
   } catch {
     if (saving) toast('このブラウザでは棋譜を保存できません')
     saving = false
   }
 }
-function archive() {
+function archive(index = editingFrom ?? game.index) {
   if (!game.end && game.frames.length === 1) return
-  const item = { ...serialize(game), guided:options.guide, id: recordKey, date: Date.now() }
+  const item = { ...serialize(game), index, last:game.frames.at(-1).label, guided:options.guide, id: recordKey, date: Date.now() }
   records = [item, ...records.filter(r => r.id !== recordKey)].slice(0, 30)
 }
 function stop() {
+  searchId++
   clearTimeout(turnTimer)
   worker?.terminate()
   worker = null
@@ -1410,8 +1448,10 @@ function clear() {
   choices = []
 }
 const atEnd = () => game.index === game.frames.length-1 ? game.end : null
-const human = () => current(game).pos.turn === game.player
-const canPlay = () => !atEnd() && human()
+const editing = () => editingFrom !== null
+const canPlay = () => canInputMove(game,options.both,editing() || !isLive(game))
+const autoTurn = () => isLive(game) && !canPlay() && !modal.open
+const undoIndex = () => options.both ? game.index - 1 : rewindTarget(game)
 const outcomeLabel = end => end.winner === 0 ? '引き分け' : end.winner === game.player ? 'あなたの勝ち' : 'コンピューターの勝ち'
 const iconBtn = (action, name, title, disabled = false) => `<button class="icon-btn" data-do="${action}" aria-label="${title}" title="${title}" ${disabled ? 'disabled' : ''}>${icon(name)}</button>`
 const toggle = (key, name) => `<button class="toggle" data-do="toggle" data-key="${key}" role="switch" aria-checked="${options[key]}" aria-label="${name}"></button>`
@@ -1426,15 +1466,16 @@ function renderPlayer(own) {
   const stack = []
   for (let k = 7; k >= 1; k--) {
     if (hand[k]) stack.push(`<button aria-label="${sideName(side)}の持ち駒 ${pieceNames[k]} ${hand[k]}枚" data-hand="${k}"
-      ${own && canPlay() ? '' : 'disabled'} class="${own && (selected === -k || hint?.from === -k) ? 'picked' : ''}">
+      ${turn && canPlay() ? '' : 'disabled'} class="${turn && (selected === -k || hint?.from === -k) ? 'picked' : ''}">
       ${piece(side*k,!own)}${hand[k] > 1 ? `<b>${hand[k]}</b>` : ''}</button>`)
   }
   let state = ''
-  if (turn && isLive(game)) {
-    state = checked ? '王手' : own ? 'あなたの手番' : '思考中'
+  if (turn) {
+    state = !canPlay() ? '思考中' : editing() ? '相手の手を入力' :
+      options.both || !isLive(game) ? sideName(side)+'を操作中' : 'あなたの手番'
+    if (checked) state = '王手 ・ ' + state
   }
   if (own && atEnd()) state = outcomeLabel(atEnd())
-  if (own && !isLive(game) && !atEnd()) state = '検討中'
   const slot = $(own ? '#me' : '#rival')
   slot.classList.toggle('full-hand', stack.length >= 4)
   slot.innerHTML = `<img class="avatar" src="${own ? 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIj4KICA8Y2xpcFBhdGggaWQ9InJvdW5kIj48Y2lyY2xlIGN4PSI2MCIgY3k9IjYwIiByPSI2MCIvPjwvY2xpcFBhdGg+CiAgPGcgY2xpcC1wYXRoPSJ1cmwoI3JvdW5kKSIgc3Ryb2tlPSIjNDgzODMwIiBzdHJva2Utd2lkdGg9IjMiPgogICAgPHBhdGggc3Ryb2tlPSJub25lIiBmaWxsPSIjZjZjNThjIiBkPSJNMCAwaDEyMHYxMjBIMHoiLz4KICAgIDxwYXRoIGZpbGw9IiNmZmY5ZWQiIGQ9Ik0yMSAxMjRRMjMgOTggMzkgODVIODFROTggOTggOTkgMTI0Ii8+CiAgICA8cGF0aCBmaWxsPSIjYzM0MTMxIiBkPSJNMjkgODZRNjAgOTYgOTEgODZMOTMgOThRNjAgMTEwIDI3IDk4WiIvPgogICAgPHBhdGggZmlsbD0iI2ZmZjllZCIgZD0iTTE4IDQ4UTE1IDMxIDIwIDEyUTIzIDggNDUgMjlRNjAgMjYgNzUgMjlROTcgOCAxMDAgMTJRMTA1IDMxIDEwMiA0OEMxMjAgODIgOTcgOTYgNjAgOTZTMCA4MiAxOCA0OFoiLz4KICAgIDxnIHN0cm9rZT0ibm9uZSI+CiAgICA8cGF0aCBmaWxsPSIjZGM3ODM3IiBkPSJNMTggNDhRMTUgMzEgMjAgMTJRMjMgOCA0NSAyOUw1MyAyOFE1MiA1MCAzNSA0N1EyMCA0NyAxMyA2MVExNCA1NiAxOCA0OFoiLz4KICAgIDxwYXRoIGZpbGw9IiMzNTQwNGEiIGQ9Ik02NiAyOEw3NSAyOVE5NyA4IDEwMCAxMlExMDUgMzEgMTAyIDQ4UTEwNiA1NiAxMDcgNjRROTkgNTAgODQgNDhRNjggNDYgNjYgMjhaIi8+CiAgICA8cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiM0ODM4MzAiIHN0cm9rZS13aWR0aD0iMyIgZD0iTTE4IDQ4UTE1IDMxIDIwIDEyUTIzIDggNDUgMjlRNjAgMjYgNzUgMjlROTcgOCAxMDAgMTJRMTA1IDMxIDEwMiA0OEMxMjAgODIgOTcgOTYgNjAgOTZTMCA4MiAxOCA0OFoiLz4KICAgIDxwYXRoIGZpbGw9IiNlZmExOGIiIGQ9Ik0yMiA2OWE5IDUgMCAxIDAgMTggMGE5IDUgMCAxIDAgLTE4IDBNODAgNjlhOSA1IDAgMSAwIDE4IDBhOSA1IDAgMSAwIC0xOCAwIi8+CiAgICA8cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiMzOTJlMmIiIHN0cm9rZS13aWR0aD0iNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBkPSJNMzAgNjFRMzkgNDggNDggNjFNNzIgNjFRODEgNDggOTAgNjEiLz4KICAgIDxwYXRoIGZpbGw9IiNmMmExOGUiIGQ9Ik0yMyA0MVEyMSAzMiAyNCAyMEwzOCAzMlpNOTcgNDFROTkgMzIgOTYgMjBMODIgMzJaIi8+CiAgICA8cGF0aCBmaWxsPSIjNjU0MzM3IiBkPSJNNTQgNjZRNjAgNjQgNjYgNjZRNjAgNzYgNTQgNjZaIi8+CiAgICA8L2c+CiAgICA8cGF0aCBmaWxsPSJub25lIiBzdHJva2U9IiM0ODM4MzAiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgZD0iTTYwIDcxUTU1IDgyIDQ4IDc0TTYwIDcxUTY1IDgyIDcyIDc0TTIzIDY5TDcgNjZNMjYgNzZMMTAgODFNOTcgNjlMMTEzIDY2TTk0IDc2TDExMCA4MSIvPgogICAgPGNpcmNsZSBjeD0iNjAiIGN5PSIxMDgiIHI9IjkuOCIgZmlsbD0iI2VmYjIzYyIvPgogICAgPHBhdGggZmlsbD0iI2ZmZGY3NiIgc3Ryb2tlPSJub25lIiBkPSJNNTIgMTA2UTYwIDk0IDY4IDEwNloiLz4KICAgIDxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZS13aWR0aD0iMi42IiBkPSJNNTEgMTA2SDY5TTYwIDExMVYxMTciLz4KICAgIDxjaXJjbGUgZmlsbD0iIzQ5MzIyNSIgc3Ryb2tlPSJub25lIiBjeD0iNjAiIGN5PSIxMTEiIHI9IjIuNiIvPgogIDwvZz4KPC9zdmc+Cg==' : 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIj4KICA8Y2xpcFBhdGggaWQ9InJvdW5kIj48Y2lyY2xlIGN4PSI2MCIgY3k9IjYwIiByPSI2MCIvPjwvY2xpcFBhdGg+CiAgPGcgY2xpcC1wYXRoPSJ1cmwoI3JvdW5kKSIgc3Ryb2tlPSIjMTkyNTJmIiBzdHJva2Utd2lkdGg9IjMiPgogICAgPHBhdGggc3Ryb2tlPSJub25lIiBmaWxsPSIjYWVjZmNkIiBkPSJNMCAwaDEyMHYxMjBIMHoiLz4KICAgIDxwYXRoIGZpbGw9IiMyMjMwM2IiIGQ9Ik0yMSAxMjRRMjMgOTggMzkgODVIODFROTggOTggOTkgMTI0Ii8+CiAgICA8cGF0aCBmaWxsPSIjYzM0MTMxIiBkPSJNMjkgODZRNjAgOTYgOTEgODZMOTMgOThRNjAgMTEwIDI3IDk4WiIvPgogICAgPHBhdGggZmlsbD0iIzIyMzAzYiIgZD0iTTE4IDQ4UTE1IDMxIDIwIDEyUTIzIDggNDUgMjlRNjAgMjYgNzUgMjlROTcgOCAxMDAgMTJRMTA1IDMxIDEwMiA0OEMxMjAgODIgOTcgOTYgNjAgOTZTMCA4MiAxOCA0OFoiLz4KICAgIDxnIHN0cm9rZT0ibm9uZSI+CiAgICA8cGF0aCBmaWxsPSIjMzY0MzRjIiBkPSJNMTggNjZRMTkgMzUgNTcgMzJMNjAgNTZMNjMgMzJRMTAxIDM1IDEwMiA2NlE4MSA0OSA2MCA2NVEzOSA0OSAxOCA2NloiLz4KICAgIDxwYXRoIGZpbGw9IiNmZmRiNzAiIGQ9Ik0yNiA1MlE0MyA1MiA1MSA2NFEzMiA3MiAyNiA1MlpNOTQgNTJRNzcgNTIgNjkgNjRRODggNzIgOTQgNTJaIi8+CiAgICA8cGF0aCBmaWxsPSIjMTcyMzJjIiBkPSJNMzkgNTRMNDQgNTZMNDIgNjZMMzkgNjZaTTgxIDU0TDc2IDU2TDc4IDY2TDgxIDY2WiIvPgogICAgPHBhdGggZmlsbD0iI2YyYTE4ZSIgZD0iTTIzIDQxUTIxIDMyIDI0IDIwTDM4IDMyWk05NyA0MVE5OSAzMiA5NiAyMEw4MiAzMloiLz4KICAgIDxwYXRoIGZpbGw9IiNkYzk5ODIiIGQ9Ik01NCA2NlE2MCA2NCA2NiA2NlE2MCA3NiA1NCA2NloiLz4KICAgIDwvZz4KICAgIDxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2RhZTRkYiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBkPSJNNjAgNzFRNTUgODIgNDggNzRNNjAgNzFRNjUgODIgNzIgNzRNMjMgNjlMNyA2Nk0yNiA3NkwxMCA4MU05NyA2OUwxMTMgNjZNOTQgNzZMMTEwIDgxIi8+CiAgICA8Y2lyY2xlIGN4PSI2MCIgY3k9IjEwOCIgcj0iOS44IiBmaWxsPSIjZWZiMjNjIi8+CiAgICA8cGF0aCBmaWxsPSIjZmZkZjc2IiBzdHJva2U9Im5vbmUiIGQ9Ik01MiAxMDZRNjAgOTQgNjggMTA2WiIvPgogICAgPHBhdGggZmlsbD0ibm9uZSIgc3Ryb2tlLXdpZHRoPSIyLjYiIGQ9Ik01MSAxMDZINjlNNjAgMTExVjExNyIvPgogICAgPGNpcmNsZSBmaWxsPSIjNDkzMjI1IiBzdHJva2U9Im5vbmUiIGN4PSI2MCIgY3k9IjExMSIgcj0iMi42Ii8+CiAgPC9nPgo8L3N2Zz4K'}" alt="">
@@ -1453,7 +1494,7 @@ function renderBoard() {
   for (let i=0;i<81;i++) {
     const sq = order(i)
     const p = pos.board[sq]
-    const canSelect = canPlay() && p*game.player > 0
+    const canSelect = canPlay() && p*pos.turn > 0
     const legal = dest.some(m => m.to===sq)
     const cls = [move?.to === sq ? 'last-move' : '',move?.from === sq ? 'origin' : '',
       canSelect || legal ? 'available' : '',selected === sq ? 'selected' : '',
@@ -1504,25 +1545,41 @@ function renderGuide() {
     <div class="lesson">
     <div class="row"><div class="advice">${(!title && show || hint) ? `<span>${hint ? '候補手' : '次の一手'}</span><b>${label}</b>` : `<strong>${show ? title : '自力で練習'}</strong>`}</div>
     ${atEnd() ? '<button data-do="new" class="text-btn">次の対局</button>' :
-    `<button class="text-btn" data-do="hint" ${thinking || (isLive(game) && !human()) ? 'disabled' : ''}>${icon(hint ? 'close' : (show && line.move) ? 'target' : 'light',17)}${thinking ? '検討中' : hint ? '非表示' : (show && line.move) ? '盤上に表示' : 'ヒント'}</button>`}
+    `<button class="text-btn" data-do="hint" ${thinking || !canPlay() ? 'disabled' : ''}>${icon(hint ? 'close' : (show && line.move) ? 'target' : 'light',17)}${thinking ? '検討中' : hint ? '非表示' : (show && line.move) ? '盤上に表示' : 'ヒント'}</button>`}
     </div>
     <p>${state}</p></div>`
 }
 function renderControls() {
   const i = game.index, end = game.frames.length - 1
   const live = isLive(game)
+  const target = replyTarget(game)
+  const prev = game.frames[target+1]?.label
+  const adjust = target === i && live ? '相手の手を指定' : '相手の手を指し直す'
+  const message = atEnd() ? atEnd().reason+' ・ '+outcomeLabel(atEnd())
+    : !live ? sideName(current(game).pos.turn)+'の駒を動かすと、別の手順を試せます。' : ''
   $('#moves').innerHTML = `<div class="row"><h2>${icon('moves')}棋譜<span class="count">${i} 手目${i < end ? ' / ' + end : ''}</span></h2>
     <button data-do="list" class="text-btn">${icon('list',17)}棋譜一覧</button></div>
+    ${editing() ? `<div class="row variation">
+      <strong class="review">${icon('switch',17)}相手の手を入力中</strong>
+      <button data-do="cancel-reply" class="text-btn cancel-reply">${icon('close',16)}変更をやめる</button>
+    </div>
+    <div class="review" role="status">${prev ? prev+' の代わりに、' : ''}${sideName(current(game).pos.turn)}の駒を動かしてください。</div>` :
+    `<div class="row variation">
+      <button data-do="reply" class="text-btn" ${target<0?'disabled':''} title="${target<0?'相手の手番から使えます':prev ? prev+' を指し直す':'相手の一手を自分で指す'}">${icon('switch',17)}${adjust}</button>
+      <button data-do="both" role="switch" aria-label="両方指す" aria-checked="${options.both}" title="先手も後手も自分で指す" class="both">両方指す<span aria-hidden="true" class="toggle"></span></button>
+    </div>
+    ${message ? `<div class="review" role="status">${message}</div>` : ''}
     <div class="transport">
     ${iconBtn('first','first','初期局面へ',!i)}
     ${iconBtn('back','back','1手戻る',!i)}
     ${iconBtn('next','next','1手進む',i===end)}
     ${iconBtn('last','last','最終局面へ',i===end)}
     </div>
-    ${live ? '' : `<div class="review">${atEnd() ? atEnd().reason+' ・ '+outcomeLabel(atEnd()) : human() ? '盤上で指すと、ここから指し直せます。' : '相手の手番です。1手ずつ確認できます。'}</div>`}
-    <div class="actions"><button data-do="undo" ${rewindTarget(game)<0?'disabled':''}>${icon('undo',18)}待った</button>
-    ${live ? `<button data-do="resign">${icon('flag',18)}投了</button>` :
-      atEnd() ? '<button class="primary" data-do="new">新しい対局</button>' : '<button class="primary" data-do="resume">ここから再開</button>'}</div>`
+    <div class="actions"><button data-do="undo" ${undoIndex()<0?'disabled':''}>${icon('undo',18)}待った</button>
+    ${live && options.both ? '<button class="primary" data-do="both">対局に戻る</button>' :
+      live ? `<button data-do="resign">${icon('flag',18)}投了</button>` :
+      atEnd() ? '<button class="primary" data-do="new">新しい対局</button>' :
+      `<button class="primary" data-do="resume">${options.both ? '対局に戻る' : 'ここから再開'}</button>`}</div>`}`
 }
 function render() {
   const snd = $('[data-do="sound"]')
@@ -1538,11 +1595,15 @@ function render() {
 }
 
 function runSearch(forHint, done) {
+  const id = ++searchId
   const pos = current(game).pos, level = game.level
   const valid = move => move && findMove(pos,toUsi(move))
   const fallback = () => {
+    if (id !== searchId) return
     stop()
+    const retry = searchId
     turnTimer = setTimeout(() => {
+      if (retry !== searchId) return
       const m = chooseMove(pos, forHint ? 6 : level, { timeMs: 280 })
       done(valid(m) || legalMoves(pos)[0])
     }, 20)
@@ -1552,6 +1613,7 @@ function runSearch(forHint, done) {
     worker = new Worker(url)
     URL.revokeObjectURL(url)
     worker.onmessage = ev => {
+      if (id !== searchId) return
       const move = valid(ev.data)
       if (!move) return fallback()
       stop()
@@ -1564,9 +1626,11 @@ function runSearch(forHint, done) {
 }
 
 function schedule() {
-  if (human() || !isLive(game) || modal.open) return
+  if (!autoTurn()) return
   stop()
+  const id = searchId
   turnTimer = setTimeout(() => {
+    if (id !== searchId || !autoTurn()) return
     const bookMove = options.guide && guide(game).move
     if (bookMove) play(bookMove)
     else runSearch(false, play)
@@ -1581,9 +1645,14 @@ function refresh() {
 function play(move) {
   if (!move) return
   if (!isLive(game)) {
+    // 元の手と同じなら、残りの棋譜を切り捨てずに一手だけ進める。
+    if (game.frames[game.index+1] && toUsi(game.frames[game.index+1].move) === toUsi(move)) {
+      return seek(game.index+1)
+    }
     archive()
     recordKey = Date.now()
   }
+  editingFrom = null
   advance(game,move)
   if (options.sound) clickSound(sound)
   refresh()
@@ -1592,13 +1661,27 @@ function play(move) {
     <div class="actions"><button data-do="list">棋譜を見る</button><button class="primary" data-do="new">新しい対局</button></div>`)
   }
 }
+function changeReply() {
+  const target = replyTarget(game)
+  if (target < 0 || editing()) return
+  editingFrom = game.index
+  game.index = target
+  refresh()
+  $('#wood').scrollIntoView({block:'nearest'})
+}
+function cancelReply() {
+  if (editing()) seek(editingFrom)
+}
 function seek(index) {
+  editingFrom = null
   game.index = Math.min(Math.max(0,index),game.frames.length-1)
   refresh()
 }
 function launch(next, guided) {
   archive()
   recordKey = Date.now()
+  editingFrom = null
+  options.both = false
   options.guide = guided
   game = next
   hide()
@@ -1606,27 +1689,29 @@ function launch(next, guided) {
 }
 function select(sq) {
   if (!canPlay()) {
-    if (!isLive(game)) toast('「待った」で自分の手番まで戻れます')
+    if (atEnd()) toast('棋譜を戻すと別の手を試せます')
     return
   }
   if (thinking) { stop(); renderGuide() }
   const { pos } = current(game)
   if (hint) { hint = null; renderGuide() }
-  if (sq < 0 || pos.board[sq] * game.player > 0) {
+  if (sq < 0 || pos.board[sq] * pos.turn > 0) {
     selected = selected === sq ? null : sq
     if (selected !== null && !legalMoves(pos).some(m => m.from === sq)) {
       selected = null
       toast(sq < 0 ? 'この駒を打てる場所がありません' : 'この駒は今は動かせません')
     }
+  } else if (selected === null && pos.board[sq] && (editing() || options.both)) {
+    toast(sideName(pos.turn)+'の駒を選んでください')
   } else if (selected !== null) {
     choices = legalMoves(pos).filter(m => m.from === selected && m.to === sq)
     if (choices.length === 1) return play(choices[0])
     if (choices.length) {
       const p = Math.abs(pos.board[selected])
-      show('成りますか？', `<div class="promotions">${choices.map((move,i) => `<button data-do="promote" data-n="${i}">${piece((p+(move.promote?8:0))*game.player)}${move.promote?'成る':'成らない'}</button>`).join('')}</div>`)
+      show('成りますか？', `<div class="promotions">${choices.map((move,i) => `<button data-do="promote" data-n="${i}">${piece((p+(move.promote?8:0))*pos.turn)}${move.promote?'成る':'成らない'}</button>`).join('')}</div>`)
       return
     }
-    if (selected === -1 && pos.board.some((p,i) => p === game.player && i%9 === sq%9)) {
+    if (selected === -1 && pos.board.some((p,i) => p === pos.turn && i%9 === sq%9)) {
       toast('二歩になるため、この筋には歩を打てません')
     } else toast('そこには指せません')
     selected = null
@@ -1695,6 +1780,7 @@ function settings() {
   show('設定', `<div class="row field">コンピューターの強さ${levelMenu(game.level,'settings-level')}</div>
     ${Object.entries(labels).map(([key,label]) => `<div class="row field">${label}${toggle(key,label)}</div>`).join('')}
     <p>駒を選んでから、移動先のマスを押します。持ち駒も同じ操作で打てます。左右キーで棋譜を1手ずつ確認できます。</p>
+    <p>「相手の手を指し直す」で直前の応手を変更できます。「両方指す」をオンにすると先手と後手を交互に操作できます。オフにすると、相手の手番からコンピューターが応じます。</p>
     <p>定跡ガイドをオンにすると、収録局面で相手が定跡に沿って応じます。オフにすると相手は初手から自分で考えます。</p>
     <button data-do="close" class="primary wide">完了</button>`)
 }
@@ -1704,9 +1790,10 @@ function history() {
   show('対局記録', `<p>このブラウザに最新30局を保存します。局面を開いて途中から指し直すこともできます。</p>
   ${records.length ? records.map((r,i) => {
     const date = new Date(Number(r.date)).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})
+    const last = typeof r.last === 'string' && /^[▲△][０-９一二三四五六七八九歩香桂銀金角飛玉王と成馬龍竜直左右上引寄打不]{2,10}$/.test(r.last) ? '　'+r.last : ''
     const title = r.end ? (r.end.winner===0 ? '引き分け' : r.end.winner===r.player ? '勝ち' : '負け') : '中断'
     return `<button class="book-row" data-do="load" data-n="${i}"><span class="row"><strong>${sideName(r.player)} ・ 対 ${levels[Number(r.level)] || ''}</strong>
-     <small>${recordKey===r.id ? '現在の対局' : title}</small></span><span>${date}　${r.codes.length}手　${r.guided === false ? '自由対局' : openings.find(b=>b.id===r.book)?.name || ''}</span></button>`
+     <small>${recordKey===r.id ? '現在の対局' : title}</small></span><span>${date}　${r.codes.length}手${last}　${r.guided === false ? '自由対局' : openings.find(b=>b.id===r.book)?.name || ''}</span></button>`
   }).join('') : '<div class="blank">まだ対局の記録がありません</div>'}`)
 }
 function listMoves() {
@@ -1752,6 +1839,8 @@ const actions = {
       const restored = restore(item)
       archive()
       recordKey = item.id
+      editingFrom = null
+      options.both = false
       game = restored
       options.guide = item.guided !== false
       hide()
@@ -1774,10 +1863,20 @@ const actions = {
   seek: b => { hide(); seek(Number(b.dataset.n)) },
   first: () => seek(0), last: () => seek(game.frames.length-1),
   back: () => seek(game.index-1), next: () => seek(game.index+1),
-  undo: () => { const to = rewindTarget(game); if (to >= 0) seek(to) },
+  undo: () => { const to = undoIndex(); if (to >= 0) seek(to) },
+  reply: changeReply, 'cancel-reply': cancelReply,
+  both: () => {
+    options.both = !options.both
+    editingFrom = null
+    refresh()
+    toast(options.both ? '先手と後手を交互に指せます' :
+      isLive(game) ? 'コンピューターとの対局に戻りました' : '「ここから再開」で対局に戻れます')
+  },
   resume: () => {
     archive()
     recordKey = Date.now()
+    editingFrom = null
+    options.both = false
     game.frames.length = game.index + 1
     game.end = null
     refresh()
@@ -1809,7 +1908,10 @@ document.addEventListener('change', ev => {
 })
 document.addEventListener('keydown', e => {
   if (modal.open || e.target.closest('select,input') || e.altKey || e.ctrlKey || e.metaKey) return
-  if (e.key === 'Escape') { selected=null;hint=null;render() }
+  if (e.key === 'Escape') {
+    if (editing()) return cancelReply()
+    selected=null;hint=null;render()
+  }
   if (e.key === 'ArrowLeft' && game.index > 0) actions.back()
   if (e.key === 'ArrowRight' && game.index < game.frames.length-1) actions.next()
 })
