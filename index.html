@@ -173,6 +173,35 @@ h2 svg { color:var(--green); width:21px; height:21px }
 .lesson p,.dialog-body p { color:#525c59; line-height:1.85; font-size:.95rem; margin-top:8px; line-break:strict }
 .lesson p { min-height:5.45em }
 .moves { gap:14px }
+.move-heading { flex-wrap:wrap; gap:4px 6px }
+.move-heading h2 { gap:5px; white-space:nowrap }
+.move-heading .count { padding:2px 6px; margin:0; font-size:.81rem }
+.kif-tools { margin-left:auto; display:flex; align-items:center; gap:12px }
+.kif-tools button { font-size:.82rem; gap:4px; padding:0; min-height:34px }
+.kif-tools .kif-paste { background:var(--wash); padding:0 8px }
+.kif-tools button:hover,.kif-bar button:enabled:hover { color:var(--deep); text-decoration:underline; text-underline-offset:3px }
+.kif-bar { border-bottom:1px solid var(--line); padding-bottom:12px; margin-bottom:10px; gap:6px; flex-wrap:wrap }
+.dialog-body>.kif-paste { margin-bottom:10px }
+.kif-text {
+ display:block; width:100%; min-height:126px; height:clamp(142px,26svh,250px); resize:vertical; padding:11px 13px;
+ background:white; border:1px solid #aebeb7; border-radius:10px; color:var(--ink); font:16px/1.7 'Consolas','Yu Gothic UI',monospace;
+}
+.kif-text:focus { outline:2px solid var(--green); outline-offset:1px }
+.kif-text::placeholder { color:#747e7a }
+.kif-text[aria-invalid=true] { border-color:var(--accent); outline-color:var(--accent) }
+#kif-error:not(:empty) { color:#a43823; margin-top:10px; font-size:.89rem; line-height:1.6; font-weight:600 }
+#kif-form .field { margin:16px 0 10px }
+#kif-form .kif-note { margin:0; color:var(--muted); font-size:.84rem; line-height:1.65 }
+#kif-side { font-size:1rem; min-width:96px; padding-left:14px }
+.moves { container-type:inline-size }
+@container (max-width:345px) {
+ .move-heading h2>svg,.kif-tools button[data-do=list] svg { display:none }
+ .kif-tools { gap:9px }
+}
+@container (max-width:290px) {
+ .kif-tools .kif-paste svg { display:none }
+ .kif-tools .kif-paste { padding:0 6px }
+}
 .variation { gap:6px; flex-wrap:wrap; border-top:1px solid var(--line); padding-top:8px }
 .variation .text-btn,.both { min-height:32px }
 .variation .cancel-reply { color:var(--accent) }
@@ -1270,6 +1299,9 @@ function canInputMove(game, bothSides = false, editing = false) {
 function advance(game, move) {
   const { pos } = current(game)
   const next = frame(applyMove(pos, move), move, notation(pos, move))
+  // 読み込んだ本譜に新しい手を指したら、その棋譜の終局表記は引き継がない。
+  delete game.imported
+  delete game.kifEnd
   game.frames.splice(++game.index, Infinity, next)
   game.end = outcome(game.frames)
 }
@@ -1277,6 +1309,7 @@ function advance(game, move) {
 function serialize(game) {
   return {
     player: game.player, level: game.level, book: game.book, index: game.index,
+    ...(game.imported ? { imported:true, kifEnd:game.kifEnd } : {}),
     evaluations: game.frames.map(f => f.assessed ? [f.score, f.mate ?? null] : null),
     codes: game.frames.slice(1).map(f => toUsi(f.move)), end: game.end,
   }
@@ -1304,6 +1337,10 @@ function restore(data) {
   }
   if (Number.isInteger(data.index) && data.index >= 0 && data.index <= game.index) game.index = data.index
   if (!game.end && data.end?.reason === '投了') game.end = { winner: -game.player, reason: '投了' }
+  if (data.imported === true) {
+    game.imported = true
+    if (typeof data.kifEnd === 'string' && data.kifEnd.length <= 8) game.kifEnd = data.kifEnd
+  }
   return game
 }
 
@@ -1359,6 +1396,130 @@ function balance(score, end) {
 }
 
 return {levels,moveTime,ranks,pieceNames,sideName,square,findMove,repetition,outcome,newGame,current,isLive,rewindTarget,replyTarget,canInputMove,advance,serialize,restore,guide,turningPoints,formatScore,balance};
+})();
+modules.kif = (()=>{
+const { advance, current, newGame, pieceNames, ranks } = modules.game;
+const { legalMoves, notation } = modules.rules;
+
+const aliases = { 王: '玉', 竜: '龍', 杏: '成香', 圭: '成桂', 全: '成銀' }
+const kifEndNames = [
+  '投了', '中断', '詰み', '不詰', '持将棋', '千日手', '連続王手の千日手',
+  '切れ負け', '時間切れ', '反則勝ち', '反則負け', '入玉勝ち', '宣言勝ち',
+  '不戦勝', '不戦敗', '引き分け', '封じ手',
+]
+const moveFormat = /^(同|[1-9一二三四五六七八九]{2})(成[香桂銀]|[歩香桂銀金角飛玉王と馬龍竜杏圭全])([左右直]?[上引寄]?)(不成|成|打)?(?:\((00|[1-9一二三四五六七八九]{2})\))?$/
+
+function square(pair) {
+  const digit = c => Number(c) || ranks.indexOf(c) + 1
+  return (digit(pair[1]) - 1) * 9 + 9 - digit(pair[0])
+}
+
+function readMove(game, body, where) {
+  const { pos, move: previous } = current(game)
+  const match = moveFormat.exec(body)
+  if (!match) throw new Error(where + '指し手の表記を確認してください。例　７六歩(77)')
+  const [, target, piece, direction, action, origin] = match
+  const to = target === '同' ? previous?.to : square(target)
+  const kind = pieceNames.indexOf(aliases[piece] || piece)
+  const drop = action === '打' || origin === '00'
+  const moves = legalMoves(pos)
+  const choices = moves.filter(move => {
+    if (move.to !== to || move.promote !== (action === '成')) return false
+    if (drop) return move.from === -kind && (!origin || origin === '00') && !direction && (!action || action === '打')
+    if (move.from < 0 || pos.board[move.from] !== kind * pos.turn) return false
+    if (origin && square(origin) !== move.from) return false
+    if (direction && !notation(pos, move).replace(/不?成$/, '').endsWith(direction)) return false
+    if (action === '不成' && !moves.some(m => m.from === move.from && m.to === to && m.promote)) return false
+    return true
+  })
+  if (choices.length > 1) throw new Error(where + '動かす駒を選べません。移動元を (77) のように指定してください。')
+  if (!choices.length) throw new Error(where + 'この局面では指せない手です。駒・移動元・移動先を確認してください。')
+  return choices[0]
+}
+
+// すべての手を別の対局で検証する。最後まで読めた場合だけ呼び出し元に渡す。
+function parseKif(text, options = {}) {
+  if (typeof text !== 'string' || !text.trim()) throw new Error('KIF形式の棋譜を貼り付けてください。')
+  if (text.length > 500000) throw new Error('棋譜は50万文字以内で貼り付けてください。')
+  const game = newGame(options)
+  let finished = false
+  const lines = text.normalize('NFKC').split(/\r\n?|\n/)
+  for (const [i, raw] of lines.entries()) {
+    const line = raw.trim()
+    if (!line || /^[#*&]/.test(line)) continue
+    if (/^変化\s*:\s*\d+\s*手/.test(line)) break
+    const next = game.index + 1
+    const where = next + '手目（' + (i + 1) + '行目）　'
+    if (/^まで\s*\d+\s*手/.test(line)) {
+      finished = true
+      continue
+    }
+    if (!game.index && !finished) {
+      if (/^手合割\s*:/.test(line) && !/^手合割\s*:\s*平手$/.test(line)) {
+        throw new Error('駒落ちなどの手合割には対応していません。平手の棋譜を貼り付けてください。')
+      }
+      if (/^(\||\+--|後手番|上手番|下手番|手数\s*=|開始局面|初期局面|sfen|[先後上下]手の持ち?駒)/i.test(line)) {
+        throw new Error('局面指定には対応していません。平手の初期局面からの棋譜を貼り付けてください。')
+      }
+      if (/^(手数\s*[-─]|先手番$|[^\d▲△☗☖:][^:]*:)/.test(line)) continue
+    }
+
+    // 行末の分岐印と消費時間を取り除き、移動元の括弧は残す。
+    const row = /^(\d+)(?:\s+|[.、]|(?=[▲△☗☖]))(.+)$/.exec(line)
+    if (row && Number(row[1]) !== next) throw new Error(where + '手数が連続していません。初手から順番に貼り付けてください。')
+    const body = (row ? row[2] : line).replace(/\s+/g, '').replace(/\+$/, '').replace(/\(\d+:[\d:./]+\)$/, '')
+    const mark = /^[▲△☗☖]/.exec(body)?.[0]
+    if (mark && ('▲☗'.includes(mark) ? 1 : -1) !== current(game).pos.turn) {
+      throw new Error(where + '先手と後手の記号が手番に合いません。')
+    }
+    const moveText = mark ? body.slice(1) : body
+    const endName = kifEndNames.find(name => name === moveText)
+    if (endName) {
+      if (finished) throw new Error(where + '終局の記号が重複しています。')
+      // 投了などは再出力のために保持し、盤上の終局判定とは分ける。
+      game.kifEnd = endName
+      finished = true
+      continue
+    }
+    if (!row) throw new Error(where + 'KIF形式の手数と指し手が必要です。例　1 ７六歩(77)')
+    if (finished || game.end) throw new Error(where + '終局後に指し手があります。1局ずつ貼り付けてください。')
+    if (next > 3000) throw new Error('棋譜は3000手以内で貼り付けてください。')
+    advance(game, readMove(game, moveText, where))
+  }
+  if (!game.index) throw new Error('指し手が見つかりません。初手からのKIF形式の棋譜を貼り付けてください。')
+  game.imported = true
+  return game
+}
+
+return {kifEndNames,parseKif};
+})();
+modules.kifExport = (()=>{
+const { pieceNames, ranks } = modules.game;
+const { kifEndNames } = modules.kif;
+
+// KIFは移動元を明記するので、盤上表示に使う「右」「直」「不成」等の補足は不要。
+function kifMove(before, move) {
+  const { from, to, promote } = move
+  const target = before.move?.to === to ? '同　' : '９８７６５４３２１'[to % 9] + ranks[Math.floor(to / 9)]
+  if (from < 0) return target + pieceNames[-from] + '打'
+  const name = pieceNames[Math.abs(before.pos.board[from])]
+  const origin = '(' + (9 - from % 9) + (1 + Math.floor(from / 9)) + ')'
+  return target + name + (promote ? '成' : '') + origin
+}
+
+function formatKif(game) {
+  const lines = ['#KIF version=2.0 encoding=UTF-8', '手合割：平手', '手数----指手---------消費時間--']
+  const add = (i, move) => lines.push(String(i).padStart(4) + ' ' + move)
+  for (let i = 1; i < game.frames.length; i++) {
+    add(i, kifMove(game.frames[i-1], game.frames[i].move))
+  }
+  const reason = game.kifEnd || game.end?.reason
+  if (reason === '連続王手の千日手') add(game.frames.length, '千日手')
+  else if (kifEndNames.includes(reason)) add(game.frames.length, reason)
+  return lines.join('\r\n') + '\r\n'
+}
+
+return {formatKif};
 })();
 modules.usi = (()=>{
 const { applyMove, legalMoves, notation, toUsi } = modules.rules;
@@ -1557,6 +1718,8 @@ return {simpleAnalysis,Analyst};
 })();
 modules.icons = (()=>{
 const icons = {
+  paste:'<rect x="8" y="2" width="8" height="4" rx="1.5"/><path d="M7 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2M12 9v8m-3-3 3 3 3-3"/>',
+  copy:'<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/>',
   board: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18m6-18v18M3 9h18M3 15h18"/>',
   book: '<path d="M12 6C9 3.6 5 3.6 2 4.6v15C5.5 18.6 9 18.6 12 21c3-2.4 6.5-2.4 10-1.4v-15C19 3.6 15 3.6 12 6Zm0 0v15"/>',
   history:'<path d="M3 4v5h5m-4.6-.8a9.4 9.4 0 1 1 0 7.6M12 7v5l3 2"/>',
@@ -1653,6 +1816,8 @@ return {woodTexture,piece,clickSound};
 modules.main = (()=>{
 const { legalMoves, notation, toUsi } = modules.rules;
 const { Analyst } = modules.analysis;
+const { parseKif } = modules.kif;
+const { formatKif } = modules.kifExport;
 const { scoreText } = modules.usi;
 const { openings } = modules.openings;
 const { icon, mark } = modules.icons;
@@ -1744,6 +1909,7 @@ const outcomeLabel = end => end.winner === 0 ? '引き分け' : end.winner === g
 const iconBtn = (action, name, title, disabled = false) => `<button class="icon-btn" data-do="${action}" aria-label="${title}" title="${title}" ${disabled ? 'disabled' : ''}>${icon(name)}</button>`
 const toggle = (key, name) => `<button class="toggle" data-do="toggle" data-key="${key}" role="switch" aria-checked="${options[key]}" aria-label="${name}"></button>`
 const levelTime = level => moveTime(level) / 1000 + '秒'
+const pasteButton = `<button data-do="kif" class="text-btn kif-paste">${icon('paste',16)}KIF貼り付け</button>`
 const levelMenu = (level, id) => `<label class="select"><select aria-label="コンピューターの強さ" id="${id}">${levels.map((text,i) =>
   `<option value="${i}" title="1手 約${levelTime(i)}" ${i===level ? 'selected' : ''}>${text}${id === 'level' ? '' : '　' + levelTime(i)}</option>`).join('')}</select>${icon('down',15)}</label>`
 
@@ -1847,8 +2013,8 @@ function renderControls() {
   const adjust = target === i && live ? '相手の手を指定' : '相手の手を指し直す'
   const message = atEnd() ? atEnd().reason+' ・ '+outcomeLabel(atEnd())
     : !live ? sideName(current(game).pos.turn)+'の駒を動かすと、別の手順を試せます。' : ''
-  $('#moves').innerHTML = `<div class="row"><h2>${icon('moves')}棋譜<span class="count">${i} 手目${i < end ? ' / ' + end : ''}</span></h2>
-    <button data-do="list" class="text-btn">${icon('list',17)}棋譜一覧</button></div>
+  $('#moves').innerHTML = `<div class="row move-heading"><h2>${icon('moves')}棋譜<span class="count">${i}手目${i < end ? ' / ' + end : ''}</span></h2>
+    <div class="kif-tools">${pasteButton}<button data-do="list" class="text-btn">${icon('list',17)}棋譜一覧</button></div></div>
     ${editing() ? `<div class="row variation">
       <strong class="review">${icon('switch',17)}相手の手を入力中</strong>
       <button data-do="cancel-reply" class="text-btn cancel-reply">${icon('close',16)}変更をやめる</button>
@@ -1964,9 +2130,8 @@ function play(move) {
     if (game.frames[game.index+1] && toUsi(game.frames[game.index+1].move) === toUsi(move)) {
       return seek(game.index+1)
     }
-    archive()
-    recordKey = Date.now()
   }
+  if (!isLive(game) || game.imported) branch()
   editingFrom = null
   advance(game,move)
   if (options.sound) clickSound(sound)
@@ -1996,11 +2161,18 @@ function launch(next, guided) {
   archive()
   recordKey = Date.now()
   editingFrom = null
-  options.both = false
+  options.both = !!next.imported
   options.guide = guided
   game = next
   hide()
   refresh()
+}
+// 貼り付けた本譜は末尾に一手足す場合も対局記録から再び開けるようにする。
+function branch() {
+  archive()
+  recordKey = Date.now()
+  delete game.imported
+  delete game.kifEnd
 }
 function select(sq) {
   if (!canPlay()) {
@@ -2106,20 +2278,72 @@ function settings() {
 function history() {
   archive()
   persist()
-  show('対局記録', `<p>このブラウザに最新30局を保存します。局面を開いて途中から指し直すこともできます。</p>
+  show('対局記録', `${pasteButton}<p>このブラウザに最新30局を保存します。局面を開いて途中から指し直すこともできます。</p>
   ${records.length ? records.map((r,i) => {
     const date = new Date(Number(r.date)).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})
     const last = typeof r.last === 'string' && /^[▲△][０-９一二三四五六七八九歩香桂銀金角飛玉王と成馬龍竜直左右上引寄打不]{2,10}$/.test(r.last) ? '　'+r.last : ''
     const title = r.end ? (r.end.winner===0 ? '引き分け' : r.end.winner===r.player ? '勝ち' : '負け') : '中断'
-    return `<button class="book-row" data-do="load" data-n="${i}"><span class="row"><strong>${sideName(r.player)} ・ 対 ${levels[Number(r.level)] || ''}</strong>
-     <small>${recordKey===r.id ? '現在の対局' : title}</small></span><span>${date}　${r.codes.length}手${last}　${r.guided === false ? '自由対局' : openings.find(b=>b.id===r.book)?.name || ''}</span></button>`
+    const name = r.imported ? 'KIF ・ ' + sideName(r.player) + 'で検討' : sideName(r.player) + ' ・ 対 ' + (levels[Number(r.level)] || '')
+    return `<button class="book-row" data-do="load" data-n="${i}"><span class="row"><strong>${name}</strong>
+     <small>${recordKey===r.id ? '現在の対局' : r.imported ? '読み込み' : title}</small></span><span>${date}　${r.codes.length}手${last}　${r.guided === false ? '自由対局' : openings.find(b=>b.id===r.book)?.name || ''}</span></button>`
   }).join('') : '<div class="blank">まだ対局の記録がありません</div>'}`)
 }
 function listMoves() {
-  show('棋譜一覧', `<div class="move-list">${game.frames.map((frame,i) => `<button data-do="seek" data-n="${i}" class="${game.index===i?'active':''}">
+  show('棋譜一覧', `<div class="row kif-bar">${pasteButton}<button data-do="copy-kif" class="text-btn" ${game.frames.length===1?'disabled':''}>${icon('copy',16)}KIFをコピー</button></div>
+    <div class="move-list">${game.frames.map((frame,i) => `<button data-do="seek" data-n="${i}" class="${game.index===i?'active':''}">
     <span>${i}</span><b>${frame.label}</b>${frame.checked ? '<em>王手</em>':''}<span>${scoreText(frame)}</span></button>`).join('')}</div>
     <button class="wide" data-do="save">${icon('save',18)}棋譜を保存</button>`)
   modal.querySelector('.active').scrollIntoView({block:'nearest'})
+}
+function pasteKif(text = '') {
+  show('KIFを貼り付け', `<form id="kif-form">
+    <p id="kif-help">平手の初手からの棋譜を貼り付けてください。本譜の最終局面を「両方指す」で開きます。</p>
+    <textarea class="kif-text" id="kif-text" aria-label="KIF形式の棋譜" aria-describedby="kif-help kif-error" spellcheck="false" autocorrect="off" autocomplete="off" placeholder="手合割：平手&#10;手数----指手---------消費時間--&#10;   1 ７六歩(77)&#10;   2 ３四歩(33)"></textarea>
+    <div id="kif-error" role="alert"></div>
+    <div class="row field"><label for="kif-side">手前の駒</label><div class="select"><select id="kif-side">
+      <option value="1">先手</option><option value="-1">後手</option></select>${icon('down',15)}</div></div>
+    <p class="kif-note">今の対局は対局記録に残ります。変化・コメント・対局者名は取り込みません。</p>
+    <button type="submit" class="primary wide">読み込む</button></form>`)
+  const input = $('#kif-text'), error = $('#kif-error')
+  input.value = text
+  $('#kif-side').value = String(game.player)
+  input.oninput = () => {
+    error.textContent = ''
+    input.removeAttribute('aria-invalid')
+  }
+  if (!text) input.focus()
+  $('#kif-form').onsubmit = event => {
+    event.preventDefault()
+    let next
+    try {
+      next = parseKif(input.value, { player:Number($('#kif-side').value), level:game.level, book:game.book })
+    } catch (err) {
+      error.textContent = err.message
+      input.setAttribute('aria-invalid','true')
+      error.scrollIntoView({block:'nearest'})
+      return
+    }
+    launch(next, false)
+    $('#wood').scrollIntoView({block:'nearest'})
+    if (saving) toast(next.index + '手を読み込みました。棋譜を戻して検討できます')
+  }
+}
+async function copyKif(button) {
+  const text = formatKif(game)
+  try {
+    await navigator.clipboard.writeText(text)
+    button.innerHTML = icon('check',16) + 'コピーしました'
+    setTimeout(() => { button.innerHTML = icon('copy',16) + 'KIFをコピー' }, 2000)
+  } catch {
+    if (!button.isConnected || !modal.open) return
+    show('KIFをコピー', `<p>自動コピーが使えないため、下の棋譜を選択してコピーしてください。</p>
+      <textarea class="kif-text" id="kif-output" aria-label="コピー用の棋譜" readonly></textarea>
+      <button data-do="list" class="wide">棋譜一覧に戻る</button>`)
+    const output = $('#kif-output')
+    output.value = text
+    output.focus()
+    output.select()
+  }
 }
 function analyze() {
   const frame = current(game), n = game.frames.length - 1
@@ -2148,6 +2372,7 @@ function download() {
 }
 
 const actions = {
+  kif: () => pasteKif(), 'copy-kif': copyKif,
   play: () => { if (!isLive(game)) seek(game.frames.length-1); else $('#wood').scrollIntoView({block:'nearest'}) },
   books, book: b => setup(b.dataset.id), settings, history, analysis: analyze, list: listMoves, save: download,
   new: () => setup(), close: hide, hint: getHint, license: engineInfo,
@@ -2170,7 +2395,7 @@ const actions = {
       archive()
       recordKey = item.id
       editingFrom = null
-      options.both = false
+      options.both = !!restored.imported
       game = restored
       options.guide = item.guided !== false
       hide()
@@ -2203,8 +2428,7 @@ const actions = {
       isLive(game) ? 'コンピューターとの対局に戻りました' : '「ここから再開」で対局に戻れます')
   },
   resume: () => {
-    archive()
-    recordKey = Date.now()
+    branch()
     editingFrom = null
     options.both = false
     game.frames.length = game.index + 1
@@ -2213,6 +2437,7 @@ const actions = {
   },
   resign: () => show('投了しますか？','<p>棋譜は対局記録に残り、後から指し直せます。</p><div class="actions"><button data-do="close">対局に戻る</button><button class="primary" data-do="finish">投了する</button></div>'),
   finish: () => {
+    if (game.imported) branch()
     game.end = { winner:-game.player, reason:'投了' }
     archive()
     hide()
@@ -2235,6 +2460,14 @@ document.addEventListener('change', ev => {
     game.level = Number(ev.target.value)
     refresh()
   }
+})
+// 盤上での貼り付けも入力欄を経由し、読み込みを押すまで元の対局を保つ。
+document.addEventListener('paste', event => {
+  if (modal.open || event.target.closest?.('input, textarea, [contenteditable]')) return
+  const text = event.clipboardData?.getData('text/plain')
+  if (!text || !/^[ \t　\uFEFF]*(?:#KIF\b|手合割[：:]|手数----|[1１]\s+[▲☗]?[1-9１-９][一二三四五六七八九])/im.test(text)) return
+  event.preventDefault()
+  pasteKif(text)
 })
 document.addEventListener('keydown', e => {
   if (modal.open || e.target.closest('select,input') || e.altKey || e.ctrlKey || e.metaKey) return
